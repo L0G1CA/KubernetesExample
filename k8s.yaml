@@ -1,0 +1,110 @@
+# Redis worker
+apiVersion: v1
+kind: PersistentVolumeClaim       # ik wil een geheugen plek hebben
+metadata:
+  name: redis-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 1Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  replicas: 1                       # het aantal pods voor de cluster verdeelt over nodesmet de juiste rol (redis werkt maar met 1)
+  strategy: { type: Recreate }      # bij updaten eerst de oude pod stoppen en dan de nieuwe starten om data te beveiligen tegen dubbel schrijven
+  selector:                         # dit is wat deployments verteld welke pods van hem zijn
+    matchLabels: { app: redis }
+  template:                         # dit is een mal waarmee pods worden gemaakt
+    metadata:
+      labels: { app: redis }
+    spec:
+      nodeSelector:
+        rol: database                # een pod mag alleen draaien op een node met de rol van een database
+      containers:
+      - name: redis                             # hoe een redis container eruit ziet die in een pod draait
+        image: redis:7
+        args: ["--appendonly", "yes"]
+        ports: [{ containerPort: 6379 }]        # standaard poort voor een redis applicatie
+        volumeMounts:                           # container niveau
+        - { name: data, mountPath: /data }      # plak volume data in deze container op de map /data
+        resources:
+          requests: { cpu: 50m, memory: 64Mi }                # m staat voor millicores: 1000m is 1 volledige CPU-kern, dus 50m is 5% van een kern
+          limits: { cpu: 250m, memory: 256Mi }
+        readinessProbe:
+          exec:
+            command: ["sh", "-c", "redis-cli ping | grep -q PONG"]   # antwoordt Redis echt met PONG?
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket: { port: 6379 }                                   # leeft het proces nog en luistert het?
+          periodSeconds: 10
+          failureThreshold: 3
+      volumes:                                                # pod niveau
+      - name: data                                            # deze pod gebruikt een volume dat ik data noem
+        persistentVolumeClaim: { claimName: redis-data }
+---
+apiVersion: v1                                                # maak redis vindbaar
+kind: Service
+metadata:
+  name: redis                 # dns naam
+spec:
+  selector: { app: redis }    # stuur verkeer door naar dit label
+  ports: [{ port: 6379 }]     # de poort
+---
+# api
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels: { app: api }
+      containers:
+      - name: api
+        image: k8s-test-api:v1
+        imagePullPolicy: IfNotPresent
+        ports: [{ containerPort: 8080 }]
+        env:
+        - { name: REDIS_HOST, value: redis }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          periodSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet: { path: /ready, port: 8080 }
+          periodSeconds: 5
+        resources:
+          requests: { cpu: 100m, memory: 64Mi }
+          limits: { cpu: 500m, memory: 128Mi }
+      tolerations:
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 20
+      - key: node.kubernetes.io/not-ready
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  type: NodePort
+  selector: { app: api }
+  ports:
+  - { port: 80, targetPort: 8080, nodePort: 30080 }

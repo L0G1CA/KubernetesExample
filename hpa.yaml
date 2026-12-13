@@ -1,0 +1,17 @@
+apiVersion: autoscaling/v2                    # dit is gwn de naam van het object
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }      # de target van de scaler waar het aantal pods aangepast moet worden
+  minReplicas: 2                                                            # in de deployment wordt het aantal replicas aangepast
+  maxReplicas: 8                                                            # zodat de deplayment zelf die kan toevoegen
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target: { type: Utilization, averageUtilization: 50 } # Waarop geschaald wordt: het CPU-gebruik. Het doel is dat de pods gemiddeld 50% gebruiken
+
+# 50% van wat?
+# Het percentage is ten opzichte van de requests, dus niet ten opzichte van de limit en niet van de hele CPU. In je Deployment staat:
+# requests: { cpu: 100m, memory: 64Mi }
