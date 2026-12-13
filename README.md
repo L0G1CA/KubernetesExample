@@ -1,0 +1,1 @@
+This is a example school project to explore kubernetes. The purpose for this project is to see how i can use kubernetes. the only thing this project does is keep track of how many times the webiste is visited.
